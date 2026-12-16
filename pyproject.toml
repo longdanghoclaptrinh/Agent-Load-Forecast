@@ -1,0 +1,16 @@
+[project]
+name = "agent-load-forecast"
+version = "0.1.0"
+description = "Core 24-hour load forecasting (TimeBase) for the Load Forecast agent"
+requires-python = ">=3.11"
+dependencies = ["torch>=2.1", "numpy>=1.24", "pandas>=2.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[tool.setuptools]
+packages = ["loadforecast"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

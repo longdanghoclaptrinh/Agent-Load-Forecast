@@ -1,0 +1,22 @@
+# Raw data and documents kept only locally (only data/vn_load_nc.csv is tracked)
+/*.csv
+*.pdf
+
+# Agent Registry / Identity secrets - never commit
+*.credential
+*.identity-secret
+*secret*
+*.env
+.env*
+join_token*
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+forecast.json
