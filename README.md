@@ -2,7 +2,7 @@
 
 Repo này là phần core của Load Forecast Agent: dự báo phụ tải điện cho **24 giờ tiếp theo**, mỗi giờ một giá trị, bằng mô hình **TimeBase** (Huang và cộng sự, ICML 2025).
 
-Repo **không** gồm phần đăng ký Registry, xác thực Identity, Broker hay Lifecycle Companion. Bên tích hợp chỉ cần gọi hàm `forecast(...)` ở dưới.
+Repo **không** gồm phần đăng ký Registry, xác thực Identity, Broker hay Lifecycle Companion. Bên tích hợp chỉ cần gọi `handle_message(...)` với tin nhắn nhận từ Broker, hoặc gọi thẳng `forecast(...)`. Người dùng có thể gửi file CSV hoặc Excel, hoặc gửi mảng dữ liệu dạng JSON.
 
 ## Cài đặt
 
@@ -17,7 +17,7 @@ pip install -r requirements.txt
 ```python
 from loadforecast import forecast
 
-# history: ít nhất 720 giá trị phụ tải theo giờ, liên tục, sắp xếp từ cũ đến mới (MW)
+# history: ít nhất 720 giá trị phụ tải theo giờ, liên tục, sắp xếp từ cũ đến mới (đơn vị bất kỳ)
 # last_timestamp: thời điểm của giá trị cuối cùng trong history
 result = forecast(history, last_timestamp="2021-07-29 23:00")
 ```
@@ -31,8 +31,8 @@ Kết quả là một `dict`, có thể chuyển thẳng sang JSON:
   "horizon_hours": 24,
   "history_end": "2021-07-29T23:00:00",
   "forecast": [
-    {"step": 1, "timestamp": "2021-07-30T00:00:00", "load": 26939.162},
-    {"step": 2, "timestamp": "2021-07-30T01:00:00", "load": 26027.269}
+    {"step": 1, "timestamp": "2021-07-30T00:00:00", "load": 26918.967},
+    {"step": 2, "timestamp": "2021-07-30T01:00:00", "load": 26007.074}
   ]
 }
 ```
@@ -41,6 +41,7 @@ Mảng `forecast` luôn có đủ 24 phần tử; ví dụ trên chỉ hiện 2 
 
 Một số điểm cần biết:
 - Nếu `history` dài hơn 720 giá trị, mô hình chỉ dùng 720 giá trị cuối.
+- Dự báo có cùng đơn vị và cùng mức với `history`, vì 720 giờ đầu vào được chuẩn hoá theo trung bình và độ lệch chuẩn của chính nó. `unit` trong kết quả chỉ là nhãn; có thể truyền `forecast(..., unit="kW")`.
 - Hàm báo `ValueError` khi có ít hơn 720 giá trị, hoặc khi có giá trị NaN hay vô cực.
 - Nếu không truyền `last_timestamp`, trường `timestamp` trong kết quả sẽ là `null`.
 - Nên tạo một đối tượng `LoadForecaster.load()` rồi dùng lại cho mọi lần gọi. Hàm `forecast()` ở trên đã tự làm việc này.
@@ -61,7 +62,18 @@ from loadforecast import handle_message
 response = handle_message(msg_payload)   # dict hoặc chuỗi JSON -> dict, không báo lỗi bằng exception
 ```
 
-Định dạng yêu cầu và kết quả, mã lỗi, khung vòng lặp Broker và lệnh thử nhanh đều nằm trong [docs/PAYLOAD.md](docs/PAYLOAD.md). Nếu yêu cầu không gửi `history`, agent dự báo từ dữ liệu mẫu, đủ để chạy thử kết nối.
+Người dùng gửi dữ liệu theo một trong ba cách:
+- **File CSV hoặc Excel** nhúng trong tin nhắn (`file`). Agent tự tìm cột thời gian và cột phụ tải, tự nhận cách viết ngày kiểu ngày/tháng hay tháng/ngày, gộp dữ liệu 15 hoặc 30 phút thành theo giờ, và nội suy các khoảng trống ngắn.
+- **Mảng `history`** dạng JSON.
+- **Không gửi gì:** agent dự báo từ dữ liệu mẫu, đủ để chạy thử kết nối.
+
+Dữ liệu lạ hoặc không giống phụ tải vẫn được dự báo, nhưng kết quả kèm `warnings`.
+
+```bash
+python -m loadforecast.handler --file examples/sample_load.xlsx    # thử gửi file Excel, không cần Broker
+```
+
+Định dạng yêu cầu và kết quả, mã lỗi và cảnh báo, khung vòng lặp Broker đều nằm trong [docs/PAYLOAD.md](docs/PAYLOAD.md).
 
 ## Dữ liệu
 
@@ -100,9 +112,20 @@ Cách huấn luyện theo paper (Phụ lục C.1):
 
 | Mô hình | MAE (MW) | RMSE (MW) | MAPE |
 |---|---|---|---|
-| **TimeBase** | **1054** | **1434** | **3.34%** |
+| **TimeBase** (cách agent dự báo thật) | **1050** | **1429** | **3.33%** |
+| TimeBase, chuẩn hoá theo tập train như paper | 1054 | 1434 | 3.34% |
 | Giờ này hôm qua | 1634 | 2370 | 5.12% |
 | Giờ này tuần trước | 2615 | 3285 | 8.27% |
+
+Mô hình được train đúng như paper: dữ liệu chuẩn hoá theo trung bình và độ lệch chuẩn của tập train. Khi dự báo thật, mỗi đoạn 720 giờ đầu vào được chuẩn hoá theo chính nó. Trên dữ liệu VN hai cách cho kết quả gần như nhau (dòng 1 và 2). Nhưng với phụ tải ở mức khác thì cách thứ hai tốt hơn rõ. Bảng dưới là thử trên 20% cuối của các bộ dữ liệu khác, không train lại:
+
+| Dữ liệu | Chuẩn hoá theo tập train VN | Chuẩn hoá theo đầu vào (đang dùng) | Giờ này hôm qua |
+|---|---|---|---|
+| Panama, phụ tải khoảng 1.200 MW | 7.8% | **4.5%** | 6.0% |
+| Hà Nội, phụ tải khoảng 2.700 MW | 11.1% | **10.2%** | 10.5% |
+| Panama, nhiệt độ (không phải phụ tải) | 289% | 1.6% | 1.5% |
+
+Với nơi khác, nếu có từ vài tháng dữ liệu trở lên thì nên train lại mô hình trên dữ liệu đó để chính xác hơn.
 
 Chi tiết đầy đủ, kể cả sai số theo từng giờ dự báo, nằm trong `artifacts/timebase_vn_load.json`.
 
@@ -116,7 +139,7 @@ python -m loadforecast.evaluate --csv data/vn_load_nc.csv
 python -m pytest
 ```
 
-Với dữ liệu mới:
+Với dữ liệu mới để train:
 - File cần có một cột thời gian và một cột phụ tải theo giờ, không thiếu giờ nào.
 - Nếu tên cột khác mặc định, truyền thêm `--time-col` và `--value-col`.
 
@@ -130,9 +153,10 @@ loadforecast/
   evaluate.py   MAE / RMSE / MAPE, so với baseline đơn giản
   predictor.py  LoadForecaster, forecast(): API cho bên tích hợp
   handler.py    handle_message(): xử lý payload load_forecast từ Broker
+  tabular.py    đọc file CSV/Excel người dùng gửi: tìm cột, chuẩn về theo giờ, cảnh báo
 artifacts/      mô hình đã train (.pt) + metadata và kết quả (.json)
 data/           vn_load_nc.csv
 docs/           PAYLOAD.md: định dạng tin nhắn
-examples/       các file yêu cầu mẫu
+examples/       các file yêu cầu mẫu + sample_load.xlsx
 tests/          pytest
 ```

@@ -18,6 +18,7 @@ import torch
 
 from .data import PreparedData, Scaler, load_series, make_windows, prepare
 from .model import TimeBase
+from .predictor import LoadForecaster, predict_windows
 
 
 def _metrics(pred: np.ndarray, true: np.ndarray, scaler: Scaler) -> dict:
@@ -46,7 +47,14 @@ def predict_scaled(model: TimeBase, x: np.ndarray, batch_size: int = 1024) -> np
 def evaluate_prepared(model: TimeBase, data: PreparedData) -> dict:
     cfg = model.cfg
     x, y = data.windows["test"]
-    results = {"n_test_windows": int(len(x)), "TimeBase": _metrics(predict_scaled(model, x), y, data.scaler)}
+    # "TimeBase": the inference path used by the agent (each input window standardised on its own).
+    # "TimeBase_train_scaler": the paper's protocol (one scaler fitted on the training range).
+    pred_infer = data.scaler.transform(predict_windows(model, data.scaler.inverse(x.astype(float))))
+    results = {
+        "n_test_windows": int(len(x)),
+        "TimeBase": _metrics(pred_infer, y, data.scaler),
+        "TimeBase_train_scaler": _metrics(predict_scaled(model, x), y, data.scaler),
+    }
 
     # Naive baselines built from the same windows (scaled values).
     results["naive_yesterday"] = _metrics(np.tile(x[:, -24:], (1, -(-cfg.pred_len // 24)))[:, :cfg.pred_len], y, data.scaler)
@@ -55,14 +63,12 @@ def evaluate_prepared(model: TimeBase, data: PreparedData) -> dict:
         results["naive_last_week"] = _metrics(week, y, data.scaler)
 
     # Error per forecast hour (1..L) in load unit, to show how error grows with lead time.
-    p_mw = data.scaler.inverse(predict_scaled(model, x))
+    p_mw = data.scaler.inverse(pred_infer)
     results["TimeBase_MAE_by_lead_hour"] = [float(v) for v in np.mean(np.abs(p_mw - data.scaler.inverse(y)), axis=0)]
     return results
 
 
 def main(argv=None) -> None:
-    from .predictor import LoadForecaster
-
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model", default=None, help="artifact path (default: bundled model)")
     ap.add_argument("--csv", default="data/vn_load_nc.csv")

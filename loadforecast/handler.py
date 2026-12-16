@@ -5,24 +5,22 @@ The Broker only moves messages; the payload format is agreed between teams.
 always returns a response dict - it never raises - so the Broker loop can
 reply and ACK every message. See docs/PAYLOAD.md for the full schema.
 
-Request (all fields optional):
-    {
-      "type": "load_forecast.request",
-      "request_id": "abc-123",
-      "history": [30123.5, 29876.1, ...]                     # >= 720 hourly values, oldest first
-                 or [{"timestamp": "2021-07-29T23:00:00", "load": 30123.5}, ...],
-      "last_timestamp": "2021-07-29T23:00:00"                # time of the last value (numbers form)
-    }
-Without "history", the bundled sample data (data/vn_load_nc.csv) is used.
+Input, in order of precedence (all optional):
+    "file":    {"name": "load.xlsx", "content_base64": "..."}   CSV or Excel file
+               {"name": "load.csv",  "content": "Datetime,load\\n..."}   CSV as text
+    "history": [30123.5, ...] + "last_timestamp", or [{"timestamp": ..., "load": ...}, ...]
+    (none):    bundled sample data (data/vn_load_nc.csv)
 
 Test from a terminal:
     python -m loadforecast.handler examples/request_sample_data.json
-    echo {} | python -m loadforecast.handler
+    python -m loadforecast.handler --file my_load.xlsx
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import json
 import logging
 import math
@@ -33,14 +31,16 @@ from typing import Any
 
 import pandas as pd
 
-from .data import check_hourly
+from .data import check_hourly, load_series
 from .predictor import LoadForecaster, get_forecaster
+from .tabular import TableError, data_warnings, read_table, to_hourly
 
 CAPABILITY = "load_forecast"
-PAYLOAD_VERSION = "1.0"
+PAYLOAD_VERSION = "1.1"
 REQUEST_TYPE = "load_forecast.request"
 RESPONSE_TYPE = "load_forecast.response"
-MAX_HISTORY = 10_000  # values; only the last 720 are used anyway
+MAX_HISTORY = 10_000             # values; only the last 720 are used anyway
+MAX_FILE_BYTES = 5 * 1024 * 1024  # decoded file size
 SAMPLE_CSV = Path(__file__).resolve().parent.parent / "data" / "vn_load_nc.csv"
 
 log = logging.getLogger(__name__)
@@ -55,6 +55,13 @@ class RequestError(Exception):
 
 def _is_number(v: Any) -> bool:
     return isinstance(v, Real) and not isinstance(v, bool)
+
+
+def _opt_str(payload: dict, key: str) -> str | None:
+    v = payload.get(key)
+    if v is not None and not isinstance(v, str):
+        raise RequestError("INVALID_REQUEST", f"'{key}' must be a string")
+    return v
 
 
 def _parse_timestamp(value: Any, field: str) -> pd.Timestamp:
@@ -80,10 +87,10 @@ def _parse_history(history: Any, last_timestamp: Any) -> tuple[list[float], pd.T
             raise RequestError("INVALID_REQUEST", f"each history item needs 'timestamp' and 'load' (missing {e})") from None
         if not all(_is_number(v) for v in values):
             raise RequestError("INVALID_VALUES", "every 'load' must be a number")
-        s = pd.Series([float(v) for v in values], index=pd.DatetimeIndex(stamps)).sort_index()
         try:
+            s = pd.Series([float(v) for v in values], index=pd.DatetimeIndex(stamps)).sort_index()
             check_hourly(s)
-        except ValueError as e:
+        except (ValueError, TypeError) as e:
             raise RequestError("INVALID_VALUES", str(e)) from None
         values_f, last = s.tolist(), s.index[-1]
     elif all(_is_number(h) for h in history):
@@ -96,6 +103,26 @@ def _parse_history(history: Any, last_timestamp: Any) -> tuple[list[float], pd.T
     if not all(math.isfinite(v) for v in values_f):
         raise RequestError("INVALID_VALUES", "history contains NaN or infinite values")
     return values_f, last
+
+
+def _decode_file(f: Any) -> tuple[bytes, str]:
+    if not isinstance(f, dict) or not isinstance(f.get("name"), str):
+        raise RequestError("INVALID_REQUEST", "'file' must be an object with 'name' and 'content' or 'content_base64'")
+    name = f["name"]
+    if isinstance(f.get("content_base64"), str):
+        try:
+            raw = base64.b64decode(f["content_base64"], validate=True)
+        except (binascii.Error, ValueError):
+            raise RequestError("INVALID_REQUEST", "'file.content_base64' is not valid base64") from None
+    elif isinstance(f.get("content"), str):
+        if not name.lower().endswith((".csv", ".txt")):
+            raise RequestError("INVALID_REQUEST", "send Excel files as 'content_base64'; 'content' is for CSV text")
+        raw = f["content"].encode("utf-8")
+    else:
+        raise RequestError("INVALID_REQUEST", "'file' needs 'content' (CSV text) or 'content_base64'")
+    if len(raw) > MAX_FILE_BYTES:
+        raise RequestError("FILE_TOO_LARGE", f"file is {len(raw)} bytes; max is {MAX_FILE_BYTES}")
+    return raw, name
 
 
 def _envelope(request_id: Any, status: str) -> dict:
@@ -119,20 +146,42 @@ def handle_message(payload: dict | str | bytes, forecaster: LoadForecaster | Non
         request_id = payload.get("request_id")
         if payload.get("type", REQUEST_TYPE) != REQUEST_TYPE:
             raise RequestError("INVALID_REQUEST", f"unsupported type {payload.get('type')!r}; expected {REQUEST_TYPE!r}")
+        unit = _opt_str(payload, "unit")
 
         fc = forecaster or get_forecaster()
-        if payload.get("history") is None:
-            result = fc.forecast_from_csv(SAMPLE_CSV)
-            source = "sample_data"
-        else:
+        warnings: list[dict] = []
+        extra: dict = {}
+        if payload.get("file") is not None:
+            raw, name = _decode_file(payload["file"])
+            sheet = payload["file"].get("sheet")
+            try:
+                table = read_table(raw, name, sheet)
+                hourly = to_hourly(table, fc.required_history,
+                                   _opt_str(payload, "time_col"), _opt_str(payload, "value_col"))
+            except TableError as e:
+                raise RequestError(e.code, e.message) from None
+            values, last, source = hourly.series.to_numpy(dtype=float), hourly.series.index[-1], "file"
+            warnings += hourly.warnings
+            extra["input"] = {"file": name, "time_col": hourly.time_col, "value_col": hourly.value_col,
+                              "history_start": hourly.series.index[0].isoformat(),
+                              "history_hours": len(hourly.series)}
+            unit = unit or "same as input"
+        elif payload.get("history") is not None:
             values, last = _parse_history(payload["history"], payload.get("last_timestamp"))
             if len(values) < fc.required_history:
                 raise RequestError("INSUFFICIENT_HISTORY",
                                    f"need at least {fc.required_history} hourly values, got {len(values)}")
-            result = fc.forecast(values, last)
             source = "request"
+            unit = unit or "same as input"
+        else:
+            s = load_series(SAMPLE_CSV)
+            values, last, source = s.to_numpy(dtype=float), s.index[-1], "sample_data"
+            warnings.append({"code": "SAMPLE_DATA",
+                             "message": "no 'file' or 'history' given; forecast made from the bundled 2021 sample data"})
 
-        return {**_envelope(request_id, "ok"), "source": source, **result}
+        warnings += data_warnings(list(values)[-fc.required_history:])
+        result = fc.forecast(values, last, unit=unit)
+        return {**_envelope(request_id, "ok"), "source": source, **extra, **result, "warnings": warnings}
 
     except RequestError as e:
         return {**_envelope(request_id, "error"), "error": {"code": e.code, "message": e.message}}
@@ -147,11 +196,39 @@ def handle_message_json(payload: str | bytes) -> str:
     return json.dumps(handle_message(payload), ensure_ascii=False)
 
 
+def make_file_request(path: str | Path, request_id: Any = None, **fields) -> dict:
+    """Build a request payload that embeds a local CSV / Excel file (for the sending side).
+
+    Extra keyword fields (time_col, value_col, unit, ...) are copied into the payload.
+    """
+    path = Path(path)
+    raw = path.read_bytes()
+    f = {"name": path.name}
+    if path.suffix.lower() in (".csv", ".txt"):
+        f["content"] = raw.decode("utf-8-sig")
+    else:
+        f["content_base64"] = base64.b64encode(raw).decode("ascii")
+    req = {"type": REQUEST_TYPE, "request_id": request_id, "file": f}
+    req.update({k: v for k, v in fields.items() if v is not None})
+    return req
+
+
 def main(argv=None) -> None:
-    ap = argparse.ArgumentParser(description="Run one load_forecast request (file or stdin) and print the response.")
+    ap = argparse.ArgumentParser(description="Run one load_forecast request (JSON file, data file or stdin) "
+                                             "and print the response.")
     ap.add_argument("request", nargs="?", help="request JSON file (default: read stdin)")
+    ap.add_argument("--file", help="CSV / Excel data file to send as 'file' instead of a request JSON")
+    ap.add_argument("--time-col")
+    ap.add_argument("--value-col")
+    ap.add_argument("--unit")
     args = ap.parse_args(argv)
-    raw = Path(args.request).read_text(encoding="utf-8") if args.request else sys.stdin.read()
+    if args.file:
+        raw = make_file_request(args.file, request_id="cli", time_col=args.time_col,
+                                value_col=args.value_col, unit=args.unit)
+    elif args.request:
+        raw = Path(args.request).read_text(encoding="utf-8")
+    else:
+        raw = sys.stdin.read()
     print(json.dumps(handle_message(raw), indent=2, ensure_ascii=False))
 
 

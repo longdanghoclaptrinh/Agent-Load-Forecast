@@ -29,6 +29,29 @@ from .model import TimeBase, TimeBaseConfig
 DEFAULT_MODEL_PATH = Path(__file__).resolve().parent.parent / "artifacts" / "timebase_vn_load.pt"
 
 
+@torch.no_grad()
+def predict_windows(model: TimeBase, x: np.ndarray, batch_size: int = 1024) -> np.ndarray:
+    """Forecast for each row of `x` (n, seq_len), in the same unit as `x`.
+
+    Each input window is standardised with its own mean / std before the model
+    and restored afterwards, so series of any level or unit (MW, kW, another
+    region) are handled the same way. (The model itself was trained on
+    train-set-standardised data, as in the paper; on the VN test set both
+    choices give the same accuracy, see README.)
+    """
+    x = np.asarray(x, dtype=float)
+    mean = x.mean(axis=1, keepdims=True)
+    std = x.std(axis=1, keepdims=True)
+    std[std == 0] = 1.0
+    xs = ((x - mean) / std).astype(np.float32)
+    model.eval()
+    out = []
+    for i in range(0, len(xs), batch_size):
+        y, _ = model(torch.from_numpy(xs[i:i + batch_size]).unsqueeze(-1))
+        out.append(y.squeeze(-1).numpy())
+    return np.concatenate(out).astype(float) * std + mean
+
+
 class LoadForecaster:
     def __init__(self, model: TimeBase, scaler: Scaler, meta: dict):
         self.model = model.eval()
@@ -58,17 +81,19 @@ class LoadForecaster:
         arr = arr[-self.cfg.seq_len:]
         if not np.all(np.isfinite(arr)):
             raise ValueError("history contains NaN or infinite values")
-        x = torch.from_numpy(self.scaler.transform(arr).astype(np.float32)).view(1, -1, 1)
-        with torch.no_grad():
-            y, _ = self.model(x)
-        return self.scaler.inverse(y.view(-1).numpy().astype(float))
+        return predict_windows(self.model, arr[None, :])[0]
 
-    def forecast(self, history: Sequence[float], last_timestamp: str | datetime | None = None) -> dict:
-        """Forecast as a JSON-ready dict. `last_timestamp` is the time of the last history value."""
+    def forecast(self, history: Sequence[float], last_timestamp: str | datetime | None = None,
+                 unit: str | None = None) -> dict:
+        """Forecast as a JSON-ready dict. `last_timestamp` is the time of the last history value.
+
+        The forecast is in the same unit as `history`; `unit` only labels it (default: the
+        training data's unit).
+        """
         values = self.predict(history)
         out = {
             "model": self.meta.get("model", "TimeBase"),
-            "unit": self.meta.get("unit", "MW"),
+            "unit": unit or self.meta.get("unit", "MW"),
             "horizon_hours": self.cfg.pred_len,
             "history_end": None,
             "forecast": [],

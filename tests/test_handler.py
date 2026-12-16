@@ -19,7 +19,7 @@ def series():
 
 def _ok(resp):
     assert resp["status"] == "ok", resp
-    assert resp["type"] == "load_forecast.response" and resp["version"] == "1.0"
+    assert resp["type"] == "load_forecast.response" and resp["version"] == "1.1"
     assert len(resp["forecast"]) == 24
     json.dumps(resp)
     return resp
@@ -86,3 +86,72 @@ def test_json_wrapper_and_cli(capsys):
     assert json.loads(handle_message_json("{}"))["status"] == "ok"
     main([str(EXAMPLES / "request_sample_data.json")])
     assert json.loads(capsys.readouterr().out)["request_id"] == "demo-sample"
+
+
+# ---- file input (payload 1.1) -------------------------------------------------
+
+import base64
+
+from loadforecast.handler import MAX_FILE_BYTES, make_file_request
+
+
+def test_file_csv_text_base64_and_history_agree(series):
+    csv_text = (ROOT / "data" / "vn_load_nc.csv").read_text()
+    as_text = _ok(handle_message({"file": {"name": "vn.csv", "content": csv_text}}))
+    as_b64 = _ok(handle_message({"file": {"name": "vn.csv",
+                                          "content_base64": base64.b64encode(csv_text.encode()).decode()}}))
+    via_history = _ok(handle_message({"history": series.to_numpy().tolist(),
+                                      "last_timestamp": series.index[-1].isoformat()}))
+    assert as_text["source"] == "file" and as_text["input"]["value_col"] == "load"
+    assert as_text["forecast"] == as_b64["forecast"] == via_history["forecast"]
+    assert as_text["unit"] == "same as input"
+
+
+def test_excel_file_via_make_file_request(tmp_path, series):
+    df = pd.DataFrame({"Ngày giờ": series.index.strftime("%d/%m/%Y %H:%M"), "Công suất (MW)": series.to_numpy()})
+    path = tmp_path / "phu_tai.xlsx"
+    df.to_excel(path, index=False)
+    req = make_file_request(path, request_id="xl", unit="MW")
+    assert "content_base64" in req["file"]
+    resp = _ok(handle_message(json.dumps(req)))
+    assert resp["request_id"] == "xl" and resp["unit"] == "MW"
+    assert resp["history_end"] == series.index[-1].isoformat()
+    assert resp["forecast"] == handle_message({})["forecast"]
+
+
+def test_other_region_scale_is_handled(series):
+    # Same shape at 1/20 of the level (e.g. a province in MW, or kW data): forecast scales with it.
+    big = _ok(handle_message({"history": series.to_numpy().tolist()}))
+    small = _ok(handle_message({"history": (series.to_numpy() / 20).tolist()}))
+    for b, s in zip(big["forecast"], small["forecast"]):
+        assert s["load"] == pytest.approx(b["load"] / 20, rel=1e-4)
+
+
+def test_non_load_file_still_forecasts_with_warning(series):
+    csv = pd.DataFrame({"time": series.index, "temperature": 25 + 5 * np.sin(np.arange(len(series)) * 2 * np.pi / 24)})
+    resp = _ok(handle_message({"file": {"name": "t.csv", "content": csv.to_csv(index=False)}}))
+    assert "COLUMN_NAME_NOT_LOAD" in [w["code"] for w in resp["warnings"]]
+
+
+def test_sample_data_has_warning():
+    assert [w["code"] for w in handle_message({})["warnings"]] == ["SAMPLE_DATA"]
+
+
+@pytest.mark.parametrize("file, code", [
+    ("abc", "INVALID_REQUEST"),
+    ({"content": "a,b"}, "INVALID_REQUEST"),
+    ({"name": "x.csv"}, "INVALID_REQUEST"),
+    ({"name": "x.xlsx", "content": "a,b"}, "INVALID_REQUEST"),
+    ({"name": "x.xlsx", "content_base64": "%%%not base64"}, "INVALID_REQUEST"),
+    ({"name": "x.xls", "content_base64": base64.b64encode(b"x").decode()}, "UNSUPPORTED_FILE"),
+    ({"name": "x.csv", "content": "time,load\n2021-01-01 00:00,1\n"}, "INSUFFICIENT_HISTORY"),
+    ({"name": "x.csv", "content": "a" * (MAX_FILE_BYTES + 1)}, "FILE_TOO_LARGE"),
+])
+def test_bad_files(file, code):
+    resp = handle_message({"request_id": 1, "file": file})
+    assert resp["status"] == "error" and resp["error"]["code"] == code, resp
+
+
+def test_value_col_must_be_string():
+    resp = handle_message({"file": {"name": "x.csv", "content": "a"}, "value_col": 3})
+    assert resp["error"]["code"] == "INVALID_REQUEST"
