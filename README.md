@@ -52,6 +52,17 @@ python -m loadforecast --csv data/vn_load_nc.csv          # in JSON ra màn hìn
 python -m loadforecast --csv data/vn_load_nc.csv --out forecast.json
 ```
 
+## Nhận tin nhắn qua Broker
+
+Bên tích hợp đăng ký capability **`load_forecast`** trên Registry. Mỗi tin nhắn nhận từ Broker được chuyển cho hàm `handle_message`:
+
+```python
+from loadforecast import handle_message
+response = handle_message(msg_payload)   # dict hoặc chuỗi JSON -> dict, không báo lỗi bằng exception
+```
+
+Định dạng yêu cầu và kết quả, mã lỗi, khung vòng lặp Broker và lệnh thử nhanh đều nằm trong [docs/PAYLOAD.md](docs/PAYLOAD.md). Nếu yêu cầu không gửi `history`, agent dự báo từ dữ liệu mẫu, đủ để chạy thử kết nối.
+
 ## Dữ liệu
 
 Mô hình được train trên `data/vn_load_nc.csv`:
@@ -118,7 +129,10 @@ loadforecast/
   train.py      train + grid search, lưu artifact
   evaluate.py   MAE / RMSE / MAPE, so với baseline đơn giản
   predictor.py  LoadForecaster, forecast(): API cho bên tích hợp
+  handler.py    handle_message(): xử lý payload load_forecast từ Broker
 artifacts/      mô hình đã train (.pt) + metadata và kết quả (.json)
 data/           vn_load_nc.csv
+docs/           PAYLOAD.md: định dạng tin nhắn
+examples/       các file yêu cầu mẫu
 tests/          pytest
 ```
