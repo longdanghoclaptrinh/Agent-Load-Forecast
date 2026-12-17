@@ -84,6 +84,23 @@ python -m loadforecast.handler --file examples/sample_load.xlsx    # thử gửi
 
 Định dạng yêu cầu và kết quả, mã lỗi và cảnh báo, khung vòng lặp Broker đều nằm trong [docs/PAYLOAD.md](docs/PAYLOAD.md).
 
+## Giao diện web
+
+```bash
+python -m loadforecast.web        # mở http://127.0.0.1:8020
+```
+
+Trên trang web có thể:
+- Kéo thả file CSV hoặc Excel, hoặc bấm **Dùng dữ liệu mẫu**.
+- Xem biểu đồ 72 giờ cuối của dữ liệu đầu vào nối với 24 giờ dự báo, bảng 24 giờ, giờ cao điểm và thấp điểm, cùng các cảnh báo của agent.
+- Tải kết quả về dạng CSV hoặc JSON.
+
+Nếu giờ dự báo có trong `data/vn_load_nc.csv` thì trang vẽ thêm đường số liệu thật và tính MAPE. Ví dụ file mẫu `examples/sample_load.xlsx`, có link tải ngay trên trang, dự báo cho ngày 21/07/2021.
+
+Trang gọi thẳng `handle_message` trong cùng tiến trình nên không cần Broker. Mặc định server chỉ nghe trên máy local; đổi cổng bằng `--port` hoặc biến `WEB_PORT`. Muốn mở trang là dự báo luôn từ dữ liệu mẫu thì vào `http://127.0.0.1:8020/#sample`. Tài liệu API ở `/api/docs`.
+
+Giao diện theo thiết kế làm bằng Google Stitch, viết lại bằng HTML/CSS/JS thuần (không dùng Tailwind). Trang có giao diện sáng và tối, đổi bằng nút ở góc trên; lần đầu mở, trang theo cài đặt của máy. Chỉ có Chart.js và font chữ là tải từ Internet. Khi không có mạng, trang dùng font của máy và không vẽ biểu đồ, còn bảng số liệu vẫn hiện bình thường.
+
 ## Dữ liệu
 
 Mô hình được train trên `data/vn_load_nc.csv`:
@@ -164,6 +181,7 @@ loadforecast/
   handler.py    handle_message(): xử lý payload load_forecast từ Broker
   tabular.py    đọc file CSV/Excel người dùng gửi: tìm cột, chuẩn về theo giờ, cảnh báo
   agent/        chạy agent trên hạ tầng: config, auth (JWT), broker, runner (vòng lặp), health, registry
+  web/          giao diện web (FastAPI + HTML/Chart.js): app.py, static/
 artifacts/      mô hình đã train (.pt) + metadata và kết quả (.json)
 data/           vn_load_nc.csv
 docs/           PAYLOAD.md: định dạng tin nhắn; AGENT.md: chạy agent, Registry, Identity, Broker

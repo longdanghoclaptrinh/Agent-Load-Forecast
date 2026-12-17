@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Load Forecast Agent</title>
+  <script>
+    // set the theme before the page paints (no flash): saved choice, else the OS setting
+    document.documentElement.dataset.theme = localStorage.getItem("theme")
+      || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=Commissioner:wght@400;500;600&family=Spline+Sans+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <!-- Icons (Material Symbols shapes, inlined so the page needs no icon font) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66.19-.34.05-.08.07-.12C8.48 10.94 10.42 7.54 13 3h1l-1 7h3.5c.49 0 .56.33.47.51l-.07.15C12.96 17.55 11 21 11 21z"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z"/></symbol>
+    <symbol id="i-warning" viewBox="0 0 24 24"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></symbol>
+    <symbol id="i-error" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></symbol>
+    <symbol id="i-schedule" viewBox="0 0 24 24"><path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.39 5.39 0 0 1-4.4 2.26 5.4 5.4 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM2 13h2a1 1 0 1 0 0-2H2a1 1 0 1 0 0 2zm18 0h2a1 1 0 1 0 0-2h-2a1 1 0 1 0 0 2zM11 2v2a1 1 0 1 0 2 0V2a1 1 0 1 0-2 0zm0 18v2a1 1 0 1 0 2 0v-2a1 1 0 1 0-2 0zM5.99 4.58a1 1 0 0 0-1.41 1.41l1.06 1.06a1 1 0 1 0 1.41-1.41L5.99 4.58zm12.37 12.37a1 1 0 0 0-1.41 1.41l1.06 1.06a1 1 0 0 0 1.41-1.41l-1.06-1.06zm1.06-10.96a1 1 0 0 0-1.41-1.41l-1.06 1.06a1 1 0 1 0 1.41 1.41l1.06-1.06zM7.05 18.36a1 1 0 0 0-1.41-1.41l-1.06 1.06a1 1 0 1 0 1.41 1.41l1.06-1.06z"/></symbol>
+  </svg>
+
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-title">
+          <svg class="icon icon-brand" aria-hidden="true"><use href="#i-bolt"/></svg>
+          <h1>Load Forecast Agent</h1>
+        </div>
+        <p class="subtitle">Dự báo phụ tải điện 24 giờ tới bằng mô hình TimeBase</p>
+      </div>
+      <div class="header-right">
+        <p class="model-info" id="model-info">Đang nạp thông tin mô hình…</p>
+        <button type="button" class="icon-btn" id="theme-toggle" aria-label="Chuyển giao diện sáng / tối">
+          <svg class="icon theme-icon-dark" aria-hidden="true"><use href="#i-moon"/></svg>
+          <svg class="icon theme-icon-light" aria-hidden="true"><use href="#i-sun"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- Input -->
+    <aside class="card input-card" aria-labelledby="input-title">
+      <h2 id="input-title" class="h-md">Dữ liệu đầu vào</h2>
+
+      <form id="forecast-form" class="stack">
+        <div class="stack-sm">
+          <div class="dropzone" id="dropzone">
+            <input type="file" id="file-input" name="file" accept=".csv,.txt,.xlsx,.xlsm" class="visually-hidden">
+            <label for="file-input" class="dz-target">
+              <span class="dz-icon"><svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg></span>
+              <span class="body-sm">Kéo thả file CSV / Excel vào đây hoặc bấm để chọn file</span>
+            </label>
+            <div class="file-chip" id="file-chip" hidden>
+              <span class="file-chip-name">
+                <svg class="icon" aria-hidden="true"><use href="#i-file"/></svg>
+                <span id="file-name"></span>
+              </span>
+              <button type="button" class="icon-btn icon-btn-sm" id="file-clear" aria-label="Xoá file đã chọn">
+                <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>
+              </button>
+            </div>
+          </div>
+          <p class="body-sm muted">Cần ít nhất 30 ngày liên tục, có cột thời gian và cột phụ tải. Tối đa 5 MB.</p>
+        </div>
+
+        <details class="accordion">
+          <summary>
+            <span class="label-md">Tuỳ chọn (khi agent không tự đoán đúng cột)</span>
+            <svg class="icon chevron" aria-hidden="true"><use href="#i-expand"/></svg>
+          </summary>
+          <div class="accordion-body">
+            <label class="field"><span class="label-md muted">Cột thời gian</span>
+              <input name="time_col" placeholder="tự nhận diện" autocomplete="off"></label>
+            <label class="field"><span class="label-md muted">Cột phụ tải</span>
+              <input name="value_col" placeholder="tự nhận diện" autocomplete="off"></label>
+            <div class="field-row">
+              <label class="field"><span class="label-md muted">Đơn vị</span>
+                <input name="unit" placeholder="MW, kW…" autocomplete="off"></label>
+              <label class="field"><span class="label-md muted">Sheet (Excel)</span>
+                <input name="sheet" placeholder="0 hoặc tên sheet" autocomplete="off"></label>
+            </div>
+          </div>
+        </details>
+
+        <div class="stack-sm">
+          <button type="submit" class="btn btn-primary" id="btn-file" disabled>Dự báo từ file</button>
+          <button type="button" class="btn btn-secondary" id="btn-sample">Dùng dữ liệu mẫu</button>
+        </div>
+
+        <p class="sample-link">
+          <span class="body-sm muted">Chưa có file?</span>
+          <a class="label-md link" href="/api/examples/sample_load.xlsx" download>Tải file mẫu</a>
+        </p>
+      </form>
+    </aside>
+
+    <!-- Result -->
+    <section class="card result-card" aria-live="polite" aria-busy="false" id="result-card">
+
+      <div id="state-empty" class="state-empty">
+        <div class="empty-illustration" aria-hidden="true">
+          <svg viewBox="0 0 160 88">
+            <line x1="12" y1="74" x2="148" y2="74" class="ill-axis"/>
+            <line x1="12" y1="14" x2="12" y2="74" class="ill-axis"/>
+            <line x1="12" y1="54" x2="148" y2="54" class="ill-grid"/>
+            <line x1="12" y1="34" x2="148" y2="34" class="ill-grid"/>
+            <path d="M16,58 L36,62 L56,42 L76,26 L96,46 L112,56" class="ill-history"/>
+            <path d="M112,56 L128,36 L144,24" class="ill-forecast"/>
+            <circle cx="112" cy="56" r="3" class="ill-dot"/>
+            <circle cx="128" cy="36" r="2.5" class="ill-dot"/>
+            <circle cx="144" cy="24" r="2.5" class="ill-dot"/>
+          </svg>
+        </div>
+        <p class="body-md muted">Chọn một file hoặc bấm <strong>Dùng dữ liệu mẫu</strong> để xem dự báo.</p>
+      </div>
+
+      <div id="state-loading" class="stack-lg" hidden>
+        <div class="loading-line"><span class="spinner" aria-hidden="true"></span><span class="body-md muted">Đang dự báo…</span></div>
+        <div class="kpi-grid" aria-hidden="true">
+          <div class="skeleton sk-kpi"></div><div class="skeleton sk-kpi"></div>
+          <div class="skeleton sk-kpi"></div><div class="skeleton sk-kpi"></div>
+        </div>
+        <div class="skeleton sk-chart" aria-hidden="true"></div>
+        <div class="stack-sm" aria-hidden="true">
+          <div class="skeleton sk-row"></div><div class="skeleton sk-row"></div><div class="skeleton sk-row"></div>
+        </div>
+      </div>
+
+      <div id="state-error" class="state-error" hidden>
+        <div class="alert alert-error" role="alert">
+          <svg class="icon icon-lg" aria-hidden="true"><use href="#i-error"/></svg>
+          <div class="stack-xs">
+            <div class="alert-title">
+              <h2 class="h-md">Không dự báo được</h2>
+              <span class="code-badge" id="error-code"></span>
+            </div>
+            <p class="body-md" id="error-message"></p>
+            <p class="body-sm" id="error-tip"></p>
+          </div>
+        </div>
+        <div class="error-guidance">
+          <svg class="icon icon-lg muted" aria-hidden="true"><use href="#i-schedule"/></svg>
+          <p class="body-md muted">Sửa file rồi bấm <strong>Dự báo từ file</strong> lần nữa, hoặc bấm <strong>Dùng dữ liệu mẫu</strong> để kiểm tra mô hình.</p>
+        </div>
+      </div>
+
+      <div id="state-result" class="stack-lg" hidden>
+        <div class="result-head">
+          <div class="stack-xs">
+            <h2 class="h-lg" id="result-title">Dự báo 24 giờ</h2>
+            <p class="body-sm muted" id="result-meta"></p>
+          </div>
+          <div class="downloads">
+            <button type="button" class="btn btn-secondary btn-sm" id="dl-csv">
+              <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Tải CSV</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="dl-json">
+              <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Tải JSON</button>
+          </div>
+        </div>
+
+        <ul class="warnings" id="warnings" role="status"></ul>
+
+        <div class="kpi-grid" id="kpis"></div>
+
+        <div class="chart-card">
+          <div class="chart-head">
+            <span class="label-md muted" id="chart-title">Phụ tải theo giờ</span>
+            <div class="legend">
+              <span class="legend-item"><svg width="20" height="8" aria-hidden="true"><line x1="0" y1="4" x2="20" y2="4" class="lg-history"/></svg><span class="label-md">Lịch sử</span></span>
+              <span class="legend-item"><svg width="20" height="8" aria-hidden="true"><line x1="0" y1="4" x2="20" y2="4" class="lg-forecast"/><circle cx="10" cy="4" r="2.5" class="lg-forecast-dot"/></svg><span class="label-md">Dự báo</span></span>
+              <span class="legend-item" id="legend-actual"><svg width="20" height="8" aria-hidden="true"><line x1="0" y1="4" x2="20" y2="4" class="lg-actual"/></svg><span class="label-md">Thực tế</span></span>
+            </div>
+          </div>
+          <div class="chart-box">
+            <canvas id="chart" role="img" aria-label="Biểu đồ phụ tải: lịch sử 72 giờ và dự báo 24 giờ"></canvas>
+          </div>
+        </div>
+
+        <div class="stack-sm">
+          <h3 class="h-md">Bảng 24 giờ</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr id="table-head"></tr></thead>
+              <tbody id="table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

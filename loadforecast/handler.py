@@ -129,8 +129,22 @@ def _envelope(request_id: Any, status: str) -> dict:
     return {"type": RESPONSE_TYPE, "version": PAYLOAD_VERSION, "request_id": request_id, "status": status}
 
 
-def handle_message(payload: dict | str | bytes, forecaster: LoadForecaster | None = None) -> dict:
-    """Process one `load_forecast` request payload and return the response payload."""
+def _history_points(values, last: pd.Timestamp | None, hours: int) -> list[dict]:
+    """The last `hours` input values as [{timestamp, load}] (timestamps null when unknown)."""
+    tail = [float(v) for v in list(values)[-hours:]]
+    n = len(tail)
+    stamps = ([(last - pd.Timedelta(hours=n - 1 - i)).isoformat() for i in range(n)]
+              if last is not None else [None] * n)
+    return [{"timestamp": t, "load": round(v, 3)} for t, v in zip(stamps, tail)]
+
+
+def handle_message(payload: dict | str | bytes, forecaster: LoadForecaster | None = None, *,
+                   history_hours: int = 0) -> dict:
+    """Process one `load_forecast` request payload and return the response payload.
+
+    `history_hours` > 0 adds the last that many input hours as `history` (for charts in the web
+    UI). It is a Python-side option, not part of the Broker payload.
+    """
     request_id = None
     try:
         if isinstance(payload, (bytes, bytearray)):
@@ -181,6 +195,8 @@ def handle_message(payload: dict | str | bytes, forecaster: LoadForecaster | Non
 
         warnings += data_warnings(list(values)[-fc.required_history:])
         result = fc.forecast(values, last, unit=unit)
+        if history_hours > 0:
+            extra["history"] = _history_points(values, last, min(history_hours, fc.required_history))
         return {**_envelope(request_id, "ok"), "source": source, **extra, **result, "warnings": warnings}
 
     except RequestError as e:
