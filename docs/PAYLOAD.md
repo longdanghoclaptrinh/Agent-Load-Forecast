@@ -133,7 +133,7 @@ Khi có cảnh báo, agent vẫn dự báo và vẫn trả `"status": "ok"`, kè
 
 ## Ghép vào vòng lặp Broker
 
-Đoạn dưới chỉ là **khung tham khảo**. Tên endpoint lấy theo tài liệu Registry v1.7: `GET /receive`, `POST /send`, `POST /messages/{message_id}/ack`. Tên các trường trong tin nhắn Broker (`message_id`, `from`, `payload`…) là **giả định**; cần sửa theo hướng dẫn kết nối Broker.
+Vòng lặp này đã được cài đặt đầy đủ trong `loadforecast/agent/runner.py` (chạy bằng `python -m loadforecast.agent`, xem [AGENT.md](AGENT.md)). Đoạn dưới chỉ là khung rút gọn để dễ hình dung:
 
 ```python
 from loadforecast import handle_message, LoadForecaster

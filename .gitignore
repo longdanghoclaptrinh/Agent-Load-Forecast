@@ -3,6 +3,8 @@
 *.pdf
 
 # Agent Registry / Identity secrets - never commit
+/secrets/
+agent-*.json
 *.credential
 *.identity-secret
 *secret*

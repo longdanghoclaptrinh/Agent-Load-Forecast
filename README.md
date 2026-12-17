@@ -2,7 +2,16 @@
 
 Repo này là phần core của Load Forecast Agent: dự báo phụ tải điện cho **24 giờ tiếp theo**, mỗi giờ một giá trị, bằng mô hình **TimeBase** (Huang và cộng sự, ICML 2025).
 
-Repo **không** gồm phần đăng ký Registry, xác thực Identity, Broker hay Lifecycle Companion. Bên tích hợp chỉ cần gọi `handle_message(...)` với tin nhắn nhận từ Broker, hoặc gọi thẳng `forecast(...)`. Người dùng có thể gửi file CSV hoặc Excel, hoặc gửi mảng dữ liệu dạng JSON.
+Repo gồm cả phần chạy agent trên hạ tầng của lớp: agent `team_14_load_forecast` kéo yêu cầu từ Broker, xin JWT từ Identity, và mở `/health` để Lifecycle Companion giữ trạng thái ONLINE trên Registry. Người dùng có thể gửi file CSV hoặc Excel, hoặc gửi mảng dữ liệu dạng JSON. Cũng có thể gọi thẳng `forecast(...)` hoặc `handle_message(...)` từ Python.
+
+## Chạy agent
+
+```bash
+python -m loadforecast.agent check   # kiểm tra Broker, Identity, Registry
+python -m loadforecast.agent         # chạy agent (Ctrl+C để dừng)
+```
+
+Các bước đăng ký Registry, nơi để file secret, cách chạy Companion và cách xử lý JWT nằm trong [docs/AGENT.md](docs/AGENT.md).
 
 ## Cài đặt
 
@@ -154,9 +163,11 @@ loadforecast/
   predictor.py  LoadForecaster, forecast(): API cho bên tích hợp
   handler.py    handle_message(): xử lý payload load_forecast từ Broker
   tabular.py    đọc file CSV/Excel người dùng gửi: tìm cột, chuẩn về theo giờ, cảnh báo
+  agent/        chạy agent trên hạ tầng: config, auth (JWT), broker, runner (vòng lặp), health, registry
 artifacts/      mô hình đã train (.pt) + metadata và kết quả (.json)
 data/           vn_load_nc.csv
-docs/           PAYLOAD.md: định dạng tin nhắn
+docs/           PAYLOAD.md: định dạng tin nhắn; AGENT.md: chạy agent, Registry, Identity, Broker
+secrets/        (không commit) file .identity-secret, .credential, .json tải từ Registry Dashboard
 examples/       các file yêu cầu mẫu + sample_load.xlsx
 tests/          pytest
 ```
