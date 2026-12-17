@@ -7,22 +7,18 @@ const signedPct = (v) => `${v >= 0 ? "+" : "−"}${fmt(Math.abs(v), 2)}%`;
 
 let chart = null;
 let lastResponse = null;
+let sentFileKey = null; // the selected file already sent to the server (forecast or chat)
 
-// Vietnamese hint per error code (the agent's own message stays in English beside it).
-const ERROR_TIPS = {
-  INVALID_JSON: "Yêu cầu gửi lên không phải JSON hợp lệ.",
-  INVALID_REQUEST: "Yêu cầu chưa đúng định dạng. Kiểm tra lại file và các ô trong Tuỳ chọn.",
-  FILE_TOO_LARGE: "File lớn hơn 5 MB. Chỉ cần gửi khoảng 30–40 ngày dữ liệu cuối.",
-  UNSUPPORTED_FILE: "Chỉ nhận file .csv hoặc .xlsx. File .xls đời cũ cần lưu lại thành .xlsx.",
-  INVALID_FILE: "Không đọc được file, hoặc file không có dòng dữ liệu nào.",
-  COLUMN_NOT_FOUND: "Không tìm thấy cột thời gian hoặc cột phụ tải. Kiểm tra tên cột trong Tuỳ chọn.",
-  AMBIGUOUS_COLUMN: "File có nhiều cột số. Hãy ghi tên cột phụ tải trong Tuỳ chọn.",
-  UNSUPPORTED_FREQUENCY: "Dữ liệu phải theo giờ hoặc dày hơn (5, 10, 15, 30 phút). Dữ liệu theo ngày chưa dùng được.",
-  INSUFFICIENT_HISTORY: "Cần ít nhất 30 ngày dữ liệu theo giờ, liên tục đến dòng cuối.",
-  INVALID_VALUES: "Có giá trị không phải số, hoặc khoảng trống dài hơn 3 giờ liên tiếp trong 30 ngày cuối.",
-  INTERNAL_ERROR: "Lỗi phía agent. Thử lại; nếu vẫn lỗi, xem log của server.",
-  NETWORK: "Không kết nối được tới server. Kiểm tra server còn chạy không.",
-};
+// Vietnamese hints for error codes come from the server (`error.hint`); this one is client-side.
+const NETWORK_TIP = "Không kết nối được tới server. Kiểm tra server còn chạy không.";
+
+// One id per browser tab, so the chat knows this tab's file and last forecast.
+const SESSION_ID = sessionStorage.getItem("lf-session") || (() => {
+  const id = (crypto.randomUUID ? crypto.randomUUID() : `s-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  sessionStorage.setItem("lf-session", id);
+  return id;
+})();
+const fileKey = (f) => (f ? `${f.name}|${f.size}|${f.lastModified}` : null);
 
 // -- time labels -------------------------------------------------------------------------------
 
@@ -86,6 +82,7 @@ async function loadInfo() {
     $("model-info").textContent =
       `${i.model} · ${i.n_parameters} tham số · cần ${i.required_history_hours} giờ (30 ngày) → dự báo ${i.horizon_hours} giờ` +
       (i.test_mape_pct != null ? ` · MAPE tập test ${fmt(i.test_mape_pct, 2)}%` : "");
+    setEngine(i.chat?.engine, i.chat?.model);
   } catch {
     $("model-info").textContent = "Không đọc được thông tin mô hình";
   }
@@ -130,19 +127,25 @@ function show(state) {
   $("result-card").setAttribute("aria-busy", String(state === "loading"));
 }
 
-async function runForecast(withFile) {
+// Adds the selected file and the options to `data`; returns the file's key (or null).
+function appendFileFields(data, withFile) {
   const form = $("forecast-form");
-  const data = new FormData();
-  if (withFile) {
-    const file = $("file-input").files[0];
-    if (!file) return;
-    data.append("file", file);
-  }
-  // column / unit options also apply to the sample data (unit label) and are ignored when empty
+  const file = withFile ? $("file-input").files[0] : null;
+  if (file) data.append("file", file);
+  // options apply to the file; the unit label also to the sample data
   for (const key of ["time_col", "value_col", "unit", "sheet"]) {
     const v = form.elements[key].value.trim();
-    if (v && (withFile || key === "unit")) data.append(key, v);
+    if (v && (file || key === "unit")) data.append(key, v);
   }
+  return fileKey(file);
+}
+
+async function runForecast(withFile) {
+  if (withFile && !$("file-input").files[0]) return;
+  const data = new FormData();
+  data.append("session_id", SESSION_ID);
+  const key = appendFileFields(data, withFile);
+  if (key) sentFileKey = key;
   show("loading");
   $("btn-file").disabled = true;
   $("btn-sample").disabled = true;
@@ -158,7 +161,7 @@ async function runForecast(withFile) {
       show("error");
     }
   } catch (e) {
-    renderError({ code: "NETWORK", message: e.message }, false);
+    renderError({ code: "NETWORK", message: e.message, hint: NETWORK_TIP }, false);
     show("error");
   } finally {
     $("btn-file").disabled = !$("file-input").files[0];
@@ -170,8 +173,8 @@ function renderError(err, fromFile) {
   const code = err.code || "ERROR";
   $("error-code").textContent = code;
   $("error-message").textContent = err.message || "";
-  $("error-tip").textContent = ERROR_TIPS[code] || "";
-  $("error-tip").hidden = !ERROR_TIPS[code];
+  $("error-tip").textContent = err.hint || "";
+  $("error-tip").hidden = !err.hint;
   $("file-chip").classList.toggle("is-error", fromFile && code !== "NETWORK" && code !== "INTERNAL_ERROR");
 }
 
@@ -203,7 +206,8 @@ function renderResult(res) {
   $("warnings").replaceChildren(...(res.warnings || []).map((w) => {
     const li = el("li");
     const text = el("span");
-    text.append(el("span", "warn-code", w.code), document.createTextNode(w.message));
+    text.append(el("span", "warn-code", w.code), document.createTextNode(w.hint || w.message));
+    if (w.hint) text.title = w.message; // the agent's original (English) message on hover
     li.append(icon("warning"), text);
     return li;
   }));
@@ -416,6 +420,128 @@ function setupDownloads() {
   });
 }
 
+// -- chat --------------------------------------------------------------------------------------
+
+let chatModel = null;
+
+function setEngine(engine, model) {
+  if (model) chatModel = model;
+  model = model || chatModel;
+  const badge = $("chat-engine");
+  badge.textContent = engine === "gemini" ? `Gemini · ${model}` : "Trả lời theo luật (chưa có Gemini API key)";
+  badge.classList.toggle("gemini", engine === "gemini");
+}
+
+// Tiny, safe markdown: **bold**, `code`, "- " / "1. " lists, paragraphs. Text is escaped first.
+function renderMarkdown(text) {
+  const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/`([^`]+)`/g, "<code>$1</code>");
+  let html = "", list = null;
+  const close = () => { if (list) { html += `</${list}>`; list = null; } };
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    const bullet = line.match(/^[-*•]\s+(.*)$/), numbered = line.match(/^\d+[.)]\s+(.*)$/);
+    const kind = bullet ? "ul" : numbered ? "ol" : null;
+    if (kind) {
+      if (list !== kind) { close(); html += `<${kind}>`; list = kind; }
+      html += `<li>${inline((bullet || numbered)[1])}</li>`;
+    } else {
+      close();
+      if (line) html += `<p>${inline(line)}</p>`;
+    }
+  }
+  close();
+  return html;
+}
+
+function addMessage(role, text, extra = {}) {
+  const msg = el("div", `msg msg-${role}`);
+  if (role === "bot") msg.innerHTML = renderMarkdown(text);
+  else msg.textContent = text;
+  if (extra.notice) msg.append(el("div", "msg-notice", extra.notice));
+  if (extra.meta) msg.append(el("div", "msg-meta", extra.meta));
+  $("chat-log").append(msg);
+  msg.scrollIntoView({ block: "end" });
+  return msg;
+}
+
+function setChatBusy(busy) {
+  $("chat-send").disabled = busy;
+  document.querySelectorAll("#chat-suggestions .chip").forEach((b) => { b.disabled = busy; });
+}
+
+async function sendChat(text) {
+  text = text.trim();
+  if (!text || $("chat-send").disabled) return;
+  addMessage("user", text);
+  $("chat-input").value = "";
+  autoGrow();
+  setChatBusy(true);
+  const typing = el("div", "msg msg-bot msg-typing");
+  typing.append(el("span", "spinner"), el("span", "", "Đang trả lời…"));
+  $("chat-log").append(typing);
+  typing.scrollIntoView({ block: "end" });
+
+  const data = new FormData();
+  data.append("message", text);
+  data.append("session_id", SESSION_ID);
+  // a newly chosen file goes along, so "dự báo file của tôi" works before pressing the button
+  const file = $("file-input").files[0];
+  if (file && fileKey(file) !== sentFileKey) sentFileKey = appendFileFields(data, true);
+  try {
+    const r = await fetch("/api/chat", { method: "POST", body: data });
+    const body = await r.json();
+    typing.remove();
+    addMessage("bot", body.reply || "(không có câu trả lời)", {
+      notice: body.notice,
+      meta: body.forecast ? "Đã cập nhật biểu đồ và bảng." : null,
+    });
+    if (body.engine === "gemini") setEngine("gemini", body.model);
+    if (body.forecast) {
+      if (body.forecast.status === "ok") { renderResult(body.forecast); show("result"); }
+      else { renderError(body.forecast.error || {}, body.forecast.source === "file"); show("error"); }
+    }
+  } catch (e) {
+    typing.remove();
+    addMessage("bot", `Không gửi được câu hỏi: ${e.message}`, { notice: NETWORK_TIP });
+  } finally {
+    setChatBusy(false);
+    $("chat-input").focus();
+  }
+}
+
+function autoGrow() {
+  const ta = $("chat-input");
+  ta.style.height = "auto";
+  ta.style.height = `${Math.min(ta.scrollHeight, 120)}px`;
+}
+
+function setChatOpen(open) {
+  $("chat-panel").hidden = !open;
+  document.body.classList.toggle("chat-open", open);
+  $("chat-toggle").setAttribute("aria-expanded", String(open));
+  if (open) $("chat-input").focus();
+  else $("chat-toggle").focus();
+  if (chart) chart.resize();
+}
+
+function setupChat() {
+  addMessage("bot", "Xin chào! Mình trả lời các câu hỏi về dự báo phụ tải trên trang này: chạy dự báo, "
+    + "giờ cao điểm, giá trị từng giờ, sai số, cảnh báo và mô hình TimeBase.");
+  $("chat-toggle").addEventListener("click", () => setChatOpen($("chat-panel").hidden));
+  $("chat-close").addEventListener("click", () => setChatOpen(false));
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("chat-panel").hidden) setChatOpen(false);
+  });
+  $("chat-form").addEventListener("submit", (e) => { e.preventDefault(); sendChat($("chat-input").value); });
+  $("chat-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendChat($("chat-input").value); }
+  });
+  $("chat-input").addEventListener("input", autoGrow);
+  document.querySelectorAll("#chat-suggestions .chip").forEach((b) =>
+    b.addEventListener("click", () => sendChat(b.textContent)));
+}
+
 // -- start -------------------------------------------------------------------------------------
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -423,7 +549,9 @@ document.addEventListener("DOMContentLoaded", () => {
   loadInfo();
   setupDropzone();
   setupDownloads();
+  setupChat();
   $("forecast-form").addEventListener("submit", (e) => { e.preventDefault(); runForecast(true); });
   $("btn-sample").addEventListener("click", () => runForecast(false));
   if (location.hash === "#sample") runForecast(false); // demo link: open /#sample to forecast at once
+  if (location.hash === "#chat") setChatOpen(true);    // demo link: open with the chat
 });

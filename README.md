@@ -101,6 +101,31 @@ Trang gọi thẳng `handle_message` trong cùng tiến trình nên không cần
 
 Giao diện theo thiết kế làm bằng Google Stitch, viết lại bằng HTML/CSS/JS thuần (không dùng Tailwind). Trang có giao diện sáng và tối, đổi bằng nút ở góc trên; lần đầu mở, trang theo cài đặt của máy. Chỉ có Chart.js và font chữ là tải từ Internet. Khi không có mạng, trang dùng font của máy và không vẽ biểu đồ, còn bảng số liệu vẫn hiện bình thường.
 
+### Hỏi đáp
+
+Nút **Hỏi đáp** trên header mở khung chat (hoặc vào thẳng `http://127.0.0.1:8020/#chat`). Có thể hỏi bằng tiếng Việt, ví dụ "Dự báo từ file của tôi", "Giờ nào cao điểm?", "Lúc 18 giờ là bao nhiêu?", "Sai số so với thực tế?", "WEAK_DAILY_PATTERN nghĩa là gì?". Khi chat chạy dự báo, biểu đồ và bảng bên cạnh cập nhật theo.
+
+- **Có Gemini API key:** câu hỏi được gửi cho Gemini. Gemini gọi các hàm chạy trên máy mình: chạy dự báo, đọc kết quả gần nhất, giải thích mã lỗi hay cảnh báo, thông tin mô hình. Gemini chỉ nhận câu hỏi và các con số đã tóm tắt, **không nhận file dữ liệu**.
+- **Không có key**, hoặc Gemini lỗi (hết lượt gọi, mất mạng, key sai): chat tự trả lời theo từ khoá và ghi rõ lý do.
+
+Đặt key bằng một trong hai cách (key lấy ở Google AI Studio, không bao giờ commit):
+
+```powershell
+$env:GEMINI_API_KEY = "<key>"                 # chỉ trong cửa sổ PowerShell này
+```
+
+hoặc tạo file `.env` ở thư mục gốc repo (đã nằm trong `.gitignore`):
+
+```
+GEMINI_API_KEY=<key>
+# GEMINI_MODEL=gemini-flash-latest              (mặc định: model Flash mới nhất)
+# GEMINI_FALLBACK_MODEL=gemini-flash-lite-latest (dùng khi model chính quá tải; "none" để tắt)
+```
+
+Khi model chính báo quá tải (lỗi 5xx) hoặc quá 20 giây chưa trả lời, chat chuyển sang model dự phòng và bỏ qua model chính trong 2 phút.
+
+Kiểm tra key và xem các model dùng được: `python -m loadforecast.web.chat --check`.
+
 ## Dữ liệu
 
 Mô hình được train trên `data/vn_load_nc.csv`:
